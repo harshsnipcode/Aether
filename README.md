@@ -4,6 +4,8 @@ AETHER is a local-first Mars colony command simulation. It combines a stylized, 
 
 **Key principles:** no cloud API keys, no browser-to-Ollama calls, and no mock AI responses.
 
+![AETHER demo](docs/media/aether-demo.gif)
+
 ## Overview
 
 - **Frontend:** React 19, Vite, Tailwind CSS, React Three Fiber / Drei, Three.js, Lucide.
