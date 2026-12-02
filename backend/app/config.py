@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     simulation_start_seconds: int = 6 * 3600 + 42 * 60
     auto_event_interval_ticks: int = 8
 
+    # Local persistence (SQLite, stdlib only). Relative paths resolve against
+    # the backend/ directory. Set AETHER_PERSISTENCE_ENABLED=false to disable.
+    persistence_enabled: bool = True
+    db_path: str = "data/aether.db"
+
     # API
     cors_origins: list[str] = Field(
         default_factory=lambda: [

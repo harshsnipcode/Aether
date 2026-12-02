@@ -86,7 +86,7 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
       </div>
 
       {!selected && (
-        <div className="ai-error"><AlertTriangle size={13} /><span>Waiting for colony agent state from backend…</span></div>
+        <div className="ai-error"><AlertTriangle size={17} /><span>Waiting for colony agent state from backend…</span></div>
       )}
 
       {selected && (
@@ -110,7 +110,7 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
             </div>
             <p className="decision-card__text">{selected.last_message || 'Awaiting first directive from command.'}</p>
             <div className="decision-card__meta">
-              <ShieldCheck size={11} />
+              <ShieldCheck size={15} />
               <span>ACTION: {(selected.last_action || 'none').replaceAll('_', ' ').toUpperCase()}</span>
             </div>
             {selected.last_reasoning && <p className="decision-card__reasoning">{selected.last_reasoning}</p>}
@@ -119,7 +119,7 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
           <div className="panel__rule" />
           <div className="comms-head">
             <span className="panel__eyebrow panel__eyebrow--spaced">MEMORY / COMMS</span>
-            <Radio size={12} />
+            <Radio size={16} />
           </div>
           <div className="comms-log">
             {comms.length === 0 && (selected.memory_summary || []).length === 0 && <div className="comms-empty">No transmissions logged for this agent.</div>}
@@ -131,13 +131,13 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
               </div>
             ))}
             {comms.length === 0 && (selected.memory_summary || []).slice().reverse().map((m, i) => (
-              <div key={i} className="comms-line"><span className="comms-line__speaker"><UserRound size={10} /></span><span className="comms-line__text">{m}</span></div>
+              <div key={i} className="comms-line"><span className="comms-line__speaker"><UserRound size={13} /></span><span className="comms-line__text">{m}</span></div>
             ))}
           </div>
 
           {aiError && (
             <div className="ai-error">
-              <AlertTriangle size={13} />
+              <AlertTriangle size={17} />
               <span>{aiError}</span>
             </div>
           )}
@@ -152,7 +152,7 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
               disabled={controlsLocked}
             />
             <button type="submit" disabled={controlsLocked || !message.trim()} aria-label="Send message">
-              {selectedBusy ? <span className="spinner" /> : <Send size={14} />}
+              {selectedBusy ? <span className="spinner" /> : <Send size={18} />}
             </button>
           </form>
           {selectedBusy && <div className="ai-wait">Local model inference in progress. This can take up to a minute on qwen3.5:4b.</div>}
@@ -163,7 +163,7 @@ export default function AgentPanel({ snapshot, health, error, busy, busyAgentId,
                 onClick={async () => { setPendingAgentId(selected.id); await onSend(selected.id, prompt) }}
                 disabled={controlsLocked}
               >
-                {prompt} <ChevronRight size={10} />
+                {prompt} <ChevronRight size={13} />
               </button>
             ))}
           </div>

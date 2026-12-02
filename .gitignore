@@ -40,6 +40,11 @@ pnpm-debug.log*
 *.log
 logs/
 
+# Local colony database (SQLite)
+backend/data/
+*.db-wal
+*.db-shm
+
 # OS / editor
 .DS_Store
 Thumbs.db

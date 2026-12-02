@@ -45,11 +45,11 @@ export default function TimelinePanel({ snapshot, busy, onEvent }) {
           const Icon = KIND_ICON[event.kind] || CircleDot
           return (
             <div className={`timeline-node timeline-node--${event.kind}`} key={event.id}>
-              <span className="timeline-node__mark"><Icon size={10} /></span>
+              <span className="timeline-node__mark"><Icon size={13} /></span>
               <span className="timeline-node__time font-mono">{event.clock}</span>
               <span className="timeline-node__title">{event.title}</span>
               <span className="timeline-node__detail">{event.detail}</span>
-              {index === 0 && activeStart === event.clock && <ArrowUpRight size={11} className="timeline-node__current" />}
+              {index === 0 && activeStart === event.clock && <ArrowUpRight size={15} className="timeline-node__current" />}
             </div>
           )
         })}

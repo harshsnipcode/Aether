@@ -37,7 +37,7 @@ export default function TopBar({ snapshot, health, busy, onAdvance }) {
           <>
             <span className="topbar__divider" />
             <span className={`event-chip event-chip--${event.severity}`}>
-              <Radio size={12} /> {event.title}
+              <Radio size={16} /> {event.title}
             </span>
           </>
         )}
@@ -45,12 +45,12 @@ export default function TopBar({ snapshot, health, busy, onAdvance }) {
 
       <div className="topbar__actions">
         <div className={`ai-link ${aiOnline ? 'ai-link--online' : 'ai-link--offline'}`} title={health?.error || 'Local AI link'}>
-          <Satellite size={13} />
+          <Satellite size={17} />
           <span className="ai-link__text">{aiLabel}</span>
           <span className="ai-link__model">{health?.model || 'qwen3.5:4b'}</span>
         </div>
         <button className="time-jump" onClick={onAdvance} disabled={busy} title="Advance simulation by one minute">
-          <FastForward size={13} /> ADVANCE
+          <FastForward size={17} /> ADVANCE
         </button>
       </div>
     </header>

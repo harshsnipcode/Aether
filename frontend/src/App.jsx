@@ -33,16 +33,16 @@ export default function App() {
             <div className="hud-sub">SECTOR 07 // AETHER BASE</div>
           </div>
           <div className="viewport__hud viewport__hud--tr">
-            <Crosshair size={13} />
+            <Crosshair size={17} />
             <span className="font-mono">LAT 18.65°N · LON 226.2°E</span>
           </div>
           <div className="viewport__hud viewport__hud--bl">
-            <MousePointer2 size={11} /> DRAG TO ORBIT · SCROLL TO ZOOM · SELECT AN INHABITANT
+            <MousePointer2 size={15} /> DRAG TO ORBIT · SCROLL TO ZOOM · SELECT AN INHABITANT
           </div>
 
           {event && event.severity !== 'info' && (
             <div className={`viewport__alert viewport__alert--${event.severity}`}>
-              <TriangleAlert size={13} />
+              <TriangleAlert size={17} />
               <span>{event.title}</span>
               <span className="viewport__alert__facility">{event.facility?.toUpperCase()}</span>
             </div>
@@ -76,7 +76,7 @@ export default function App() {
 
       {error && (
         <div className="global-error" role="alert">
-          <TriangleAlert size={14} />
+          <TriangleAlert size={18} />
           <span>{error}</span>
           <button onClick={() => setError(null)}>DISMISS</button>
         </div>

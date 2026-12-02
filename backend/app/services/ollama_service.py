@@ -140,6 +140,30 @@ class OllamaService:
             raise OllamaModelNotFoundError(status.error or "Model is unavailable.")
 
     # ------------------------------------------------------------------ payload
+    @staticmethod
+    def _compact_memory(memory: list[str]) -> str:
+        """Render memory as short action notes instead of full past replies.
+
+        Stored memory contains the agent's complete previous message. Feeding
+        those replies back verbatim makes small models repeat stale sentences
+        and numbers (for example an old oxygen reading). Keep the timestamp and
+        recorded action note so memory stays useful without becoming a script.
+        """
+        lines: list[str] = []
+        for item in memory[-6:]:
+            text = str(item).strip()
+            match = re.match(r"^\[([^\]]+)\]\s*(.*)$", text)
+            clock, rest = (match.group(1), match.group(2)) if match else ("--:--", text)
+            note_match = re.search(r"\(([^()]*)\)\s*$", rest)
+            if note_match:
+                note = note_match.group(1).strip() or "none"
+                if note.lower().startswith("no physical action"):
+                    note = "no action taken"
+                lines.append(f"- [{clock}] previous action: {note}")
+            elif rest:
+                lines.append(f"- [{clock}] previous note: {rest[:100]}")
+        return "\n".join(lines) or "- No prior memory."
+
     def _build_payload(
         self,
         *,
@@ -157,14 +181,23 @@ class OllamaService:
             for e in recent_events
             or [{"clock": "--:--", "title": "No recent activity", "detail": ""}]
         )
-        memory_text = "\n".join(f"- {item}" for item in memory[-6:]) or "- No prior memory."
+        memory_text = self._compact_memory(memory)
         user_content = (
+            "OPERATOR MESSAGE (answer this message directly):\n"
+            f"{operator_message}\n\n"
+            "RULES FOR THIS REPLY:\n"
+            "- Address the operator's current message. Do not change the subject.\n"
+            "- Only discuss resources or facilities related to the operator's message, "
+            "unless LIVE COLONY TELEMETRY shows an active critical emergency.\n"
+            "- YOUR MEMORY is a historical log of your past replies. It may be stale "
+            "or wrong. Do not repeat or paraphrase it, and never quote numbers from it.\n"
+            "- Use only LIVE COLONY TELEMETRY for current values.\n"
+            "- If no physical action is needed, use action.type \"none\" and target \"none\".\n\n"
             "LIVE COLONY TELEMETRY (authoritative — do not change these numbers):\n"
             f"{telemetry}\n\n"
             f"CURRENT EVENT / EMERGENCY:\n{event_text}\n\n"
             f"RELEVANT ACTIVITY LOG:\n{log_text}\n\n"
-            f"YOUR MEMORY:\n{memory_text}\n\n"
-            f"OPERATOR MESSAGE:\n{operator_message}\n\n"
+            f"YOUR MEMORY (historical only — may be stale):\n{memory_text}\n\n"
             "Respond with the JSON object described in your instructions."
         )
         payload: dict[str, Any] = {

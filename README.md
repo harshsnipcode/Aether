@@ -113,6 +113,8 @@ Copy `backend/.env.example` to `backend/.env`.
 | `AETHER_OLLAMA_HEALTH_TIMEOUT` | `12` | Health probe timeout in seconds |
 | `AETHER_OLLAMA_THINK` | `false` | Enables/disables model thinking mode where supported |
 | `AETHER_CORS_ORIGINS` | localhost dev origins | Allowed browser origins for API requests |
+| `AETHER_PERSISTENCE_ENABLED` | `true` | Persist colony state to local SQLite |
+| `AETHER_DB_PATH` | `data/aether.db` | SQLite file, relative to `backend/` unless absolute |
 
 ### Frontend (`frontend/.env`)
 
@@ -132,10 +134,24 @@ Do not expose Ollama configuration to the browser.
 | `GET` | `/api/state` | Full colony simulation snapshot |
 | `POST` | `/api/simulation/advance` | Advance simulation time |
 | `POST` | `/api/simulation/event` | Trigger a colony event |
+| `POST` | `/api/simulation/reset` | Reset colony to the initial Sol 014 state and clear saved data |
+| `GET` | `/api/persistence` | SQLite status (enabled, saved time, event/decision counts) |
 | `POST` | `/api/agents/message` | Send a message to a specific agent by `agent_id` |
 | `POST` | `/api/aria/message` | Compatibility alias for messaging Commander Aria |
 
 When Ollama is unavailable or the configured model is missing, AI-dependent operations return a clear `503` error rather than a mock response.
+
+## Persistence
+
+Colony state is saved to a local SQLite file (`backend/data/aether.db` by default) so restarts pick up where you left off. The database is created automatically on first run and is ignored by Git.
+
+- **Saved state:** resources, habitat/morale, clock, active event, agent memory/status, and the recent event log.
+- **Append-only logs:** every colony event and every AI decision (message, reasoning, action, outcome, latency) is recorded for analysis.
+- **No extra dependencies:** uses Python's built-in `sqlite3` with WAL mode.
+- **Opt out:** set `AETHER_PERSISTENCE_ENABLED=false` to run entirely in memory.
+- **Start over:** `POST /api/simulation/reset` clears the save and logs and returns a fresh colony.
+
+The simulation engine remains the single source of truth; persistence only snapshots it at checkpoints.
 
 ## AI & Simulation Behavior
 
@@ -145,6 +161,9 @@ When Ollama is unavailable or the configured model is missing, AI-dependent oper
 - **Shared model, multiple personas:** Aria, Marcus, Elena, David, and Nova use role-specific prompts, memory, and permissions.
 - **Serialized inference:** Requests share one model/queue to avoid concurrent local-model contention.
 - **Background briefs:** Emergency/status briefs run in background work so UI/simulation clock responsiveness is preserved.
+- **Recoverable power economy:** Solar recharge is always modelled, and `reroute_power → power` / `repair_module → power` work even at 0 energy, so a drained grid can always bootstrap itself instead of deadlocking.
+- **Supply unloading:** `dispatch_rover → food` unloads a recovered supply pod (+food, +water, +energy).
+- **Action availability:** Each agent receives an `available_actions` guide with per-target preconditions, so it picks an executable action rather than a blocked one.
 
 ## Development & Verification
 

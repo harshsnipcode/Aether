@@ -39,7 +39,7 @@ export default function ResourcePanel({ snapshot }) {
             <div className="resource" key={key}>
               <div className="resource__top">
                 <span className="resource__icon" style={{ color }}>
-                  <Icon size={15} strokeWidth={1.7} />
+                  <Icon size={19} strokeWidth={1.7} />
                 </span>
                 <span className="resource__label">{label}</span>
                 <span className="resource__value font-mono">{value.toFixed(1)}%</span>
@@ -51,7 +51,7 @@ export default function ResourcePanel({ snapshot }) {
                 <span>{note}</span>
                 {Math.abs(delta) > 0.005 && (
                   <span className={`resource__trend ${delta < 0 ? 'is-down' : 'is-up'}`}>
-                    <Trend size={10} /> {Math.abs(delta).toFixed(1)}
+                    <Trend size={13} /> {Math.abs(delta).toFixed(1)}
                   </span>
                 )}
               </div>
@@ -64,17 +64,17 @@ export default function ResourcePanel({ snapshot }) {
       <div className="panel__eyebrow panel__eyebrow--spaced">HABITAT TELEMETRY</div>
       <div className="system-list">
         <div className="system-row">
-          <ShieldCheck size={14} />
+          <ShieldCheck size={18} />
           <span>Structural integrity</span>
           <b className="font-mono">{(snapshot?.habitat_integrity ?? 0).toFixed(1)}%</b>
         </div>
         <div className="system-row">
-          <Leaf size={14} />
+          <Leaf size={18} />
           <span>Crew morale</span>
           <b className="font-mono">{(snapshot?.morale ?? 0).toFixed(1)}%</b>
         </div>
         <div className="system-row">
-          <Wind size={14} />
+          <Wind size={18} />
           <span>Atmospheric pressure</span>
           <b className="font-mono">{(snapshot?.resources?.oxygen ?? 0) > 50 ? 'STABLE' : 'LOW'}</b>
         </div>

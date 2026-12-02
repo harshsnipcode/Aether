@@ -83,6 +83,24 @@ async def advance(request: AdvanceRequest) -> dict:
     return {"snapshot": snapshot.model_dump(mode="json"), "decision": None}
 
 
+@app.post("/api/simulation/reset")
+async def reset_simulation() -> dict:
+    snapshot = await asyncio.to_thread(engine.reset)
+    return {
+        "ok": True,
+        "detail": "Colony reset to its initial state.",
+        "snapshot": snapshot.model_dump(mode="json"),
+    }
+
+
+@app.get("/api/persistence")
+async def persistence_status() -> dict:
+    if engine.store is None:
+        return {"enabled": False}
+    stats = await asyncio.to_thread(engine.store.stats)
+    return {"enabled": True, **stats}
+
+
 @app.post("/api/simulation/event")
 async def trigger_event(request: EventRequest) -> dict:
     snapshot = await asyncio.to_thread(engine.trigger_event, request.kind)

@@ -10,6 +10,33 @@ from dataclasses import dataclass, field
 
 from .models import AgentId, AgentStatus, FacilityKey
 
+# Effect reference rendered into each prompt. Only the lines for actions in the
+# agent's own allowlist are shown, so the model is never tempted to propose an
+# action the engine will reject as unauthorized.
+ACTION_EFFECT_LINES: dict[str, tuple[str, ...]] = {
+    "reroute_power": (
+        "reroute_power -> power: +18 energy, ALWAYS available even with 0 grid energy (emergency load shedding).",
+        "reroute_power -> habitat/comms/lab/greenhouse: spends 3 energy for integrity or morale.",
+    ),
+    "repair_module": (
+        "repair_module -> power: +12 energy, ALWAYS available even with 0 grid energy.",
+        "repair_module -> oxygen/water/habitat: +9 to that system, costs 2.5 energy (needs >=4 energy).",
+    ),
+    "boost_oxygen": (
+        "boost_oxygen -> oxygen: +12 oxygen, costs 2 energy (needs >=4 energy).",
+    ),
+    "dispatch_rover": (
+        "dispatch_rover -> food: unload a recovered supply pod: +7 food, +3 water, +3 energy (needs >=4 energy).",
+        "dispatch_rover -> greenhouse/water/habitat: +4 food, +3 water, or +3 integrity (needs >=4 energy).",
+    ),
+    "ration_water": (
+        "ration_water: +3 water at 100% (small morale cost, no energy needed).",
+    ),
+    "conserve_food": (
+        "conserve_food: +3 food at 100% (small morale cost, no energy needed).",
+    ),
+}
+
 
 @dataclass
 class AgentProfile:
@@ -34,6 +61,35 @@ class AgentProfile:
         responsibilities = "\n".join(f"- {item}" for item in self.responsibilities)
         actions = ", ".join(self.allowed_actions)
         facilities = ", ".join(self.focus_facilities)
+        effect_lines = "\n".join(
+            f"- {line}"
+            for action in self.allowed_actions
+            for line in ACTION_EFFECT_LINES.get(action, ())
+        )
+        allowed = set(self.allowed_actions)
+        doctrine: list[str] = []
+        if allowed & {"reroute_power", "repair_module"}:
+            doctrine.append(
+                '1. If energy < 5, act on target "power" first; emergency power recovery always works.'
+            )
+        else:
+            doctrine.append(
+                "1. If energy < 5, you cannot restore the grid yourself: take your best protective action "
+                "and name the crew member who must restore power."
+            )
+        if "boost_oxygen" in allowed:
+            doctrine.append('2. If energy >= 5 and oxygen < 25, use boost_oxygen target "oxygen".')
+        if "dispatch_rover" in allowed:
+            doctrine.append('3. If a supply pod is recovered or food is low, use dispatch_rover target "food".')
+        doctrine.extend(
+            [
+                "4. If the requested resource is high but another critical resource is at zero, act on the zero resource you can affect.",
+                "5. If no action in your allowlist can help, choose \"none\" and explicitly name the crew member who should act.",
+                "6. Never choose \"none\" while a critical resource is at 0 and an available_actions entry for your allowlist is available.",
+                'Use action type "none" only when every resource is stable and no action is needed.',
+            ]
+        )
+        recovery_doctrine = "\n".join(doctrine)
         return f"""You are {self.name.upper()}, {self.role} of the AETHER Mars colony.
 Persona: {self.personality}
 Primary area: {self.area} (facility focus: {facilities}).
@@ -45,8 +101,17 @@ You speak over mission-control comms: concise, in character, practical. Address 
 Never mention being a language model, AI assistant, or roleplaying.
 
 You receive live colony telemetry, your own memory, and the operator message. Use only telemetry values provided.
-You may propose at most ONE action from this allowlist: {actions}. Use action type "none" if no physical action is needed.
+You may propose at most ONE action from this allowlist: {actions}.
 Targets must be relevant to your role unless an emergency requires coordination.
+The telemetry field "available_actions" lists your exact feasible actions right now
+(each target has available=true/false). Only choose a target whose available is true.
+
+YOUR ACTION EFFECTS AT 100% INTENSITY (engine applies and validates):
+{effect_lines}
+Using any action type outside your allowlist is rejected as unauthorized.
+
+RECOVERY DOCTRINE (follow in this order):
+{recovery_doctrine}
 
 RESPOND WITH ONE JSON OBJECT ONLY — no markdown, no commentary, no code fences.
 Keys:

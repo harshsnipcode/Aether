@@ -71,7 +71,7 @@ export default function AriaPanel({ snapshot, health, error, busy, onSend, selec
         </div>
         <p className="decision-card__text">{aria.last_decision || 'Awaiting first directive from command.'}</p>
         <div className="decision-card__meta">
-          <ShieldCheck size={11} />
+          <ShieldCheck size={15} />
           <span>ACTION: {(aria.last_action || 'none').replaceAll('_', ' ').toUpperCase()}</span>
         </div>
         {aria.last_reasoning && <p className="decision-card__reasoning">{aria.last_reasoning}</p>}
@@ -80,7 +80,7 @@ export default function AriaPanel({ snapshot, health, error, busy, onSend, selec
       <div className="panel__rule" />
       <div className="comms-head">
         <span className="panel__eyebrow panel__eyebrow--spaced">COMMS LOG</span>
-        <Radio size={12} />
+        <Radio size={16} />
       </div>
       <div className="comms-log">
         {comms.length === 0 && <div className="comms-empty">No transmissions logged this sol.</div>}
@@ -95,7 +95,7 @@ export default function AriaPanel({ snapshot, health, error, busy, onSend, selec
 
       {aiError && (
         <div className="ai-error">
-          <AlertTriangle size={13} />
+          <AlertTriangle size={17} />
           <span>{aiError}</span>
         </div>
       )}
@@ -109,13 +109,13 @@ export default function AriaPanel({ snapshot, health, error, busy, onSend, selec
           maxLength={300}
         />
         <button type="submit" disabled={busy || !message.trim()} aria-label="Send message">
-          {busy ? <span className="spinner" /> : <Send size={14} />}
+          {busy ? <span className="spinner" /> : <Send size={18} />}
         </button>
       </form>
       <div className="quick-prompts">
         {QUICK_PROMPTS.map((prompt) => (
           <button key={prompt} onClick={() => onSend(prompt)} disabled={busy}>
-            {prompt} <ChevronRight size={10} />
+            {prompt} <ChevronRight size={13} />
           </button>
         ))}
       </div>
