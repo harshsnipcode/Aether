@@ -140,6 +140,14 @@ class EventRequest(BaseModel):
     ]
 
 
+class OrchestrateRequest(BaseModel):
+    """Aria-coordinated multi-agent cycle (additive endpoint)."""
+
+    message: str = Field(default="", max_length=1500)
+    focus: AgentId | None = None
+    max_participants: int | None = Field(default=None, ge=1, le=5)
+
+
 class ChatResponse(BaseModel):
     agent_id: AgentId
     decision: AgentDecision

@@ -1,8 +1,8 @@
 """Central configuration for AETHER.
 
 All values can be overridden with environment variables prefixed with ``AETHER_``
-or by placing a ``.env`` file next to this package.  Keeping the Ollama settings
-here means the model / endpoint can be changed without touching code.
+or by placing a ``.env`` file next to this package. Keeping the gateway settings
+here means the model alias / endpoint can be changed without touching code.
 """
 
 from __future__ import annotations
@@ -21,17 +21,46 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Local Ollama. The frontend never sees these values.
-    ollama_url: str = Field(default="http://localhost:11434")
-    ollama_model: str = Field(default="qwen3.5:4b")
-    ollama_request_timeout: float = Field(default=180.0, gt=0)
-    ollama_health_timeout: float = Field(default=12.0, gt=0)
-    ollama_think: bool = Field(default=False)
+    # LiteLLM gateway. The frontend never sees these values.
+    llm_gateway_url: str = Field(default="http://localhost:4000")
+    llm_model: str = Field(default="aether-qwen")
+    llm_api_key: str = Field(default="")
+    llm_request_timeout: float = Field(default=180.0, gt=0)
+    llm_health_timeout: float = Field(default=12.0, gt=0)
+    llm_think: bool = Field(default=False)
+
+    # Compatibility aliases for the simulation engine and existing helper
+    # scripts. AETHER now reaches models through LiteLLM, not Ollama directly.
+    @property
+    def ollama_url(self) -> str:
+        return self.llm_gateway_url
+
+    @property
+    def ollama_model(self) -> str:
+        return self.llm_model
+
+    @property
+    def ollama_request_timeout(self) -> float:
+        return self.llm_request_timeout
+
+    @property
+    def ollama_health_timeout(self) -> float:
+        return self.llm_health_timeout
+
+    @property
+    def ollama_think(self) -> bool:
+        return self.llm_think
 
     # Simulation tuning
     simulation_start_sol: int = 14
     simulation_start_seconds: int = 6 * 3600 + 42 * 60
     auto_event_interval_ticks: int = 8
+
+    # LangGraph orchestration. Aria plans, agent nodes infer, one validation
+    # stage gates every proposal, and only validated decisions are committed.
+    orchestration_enabled: bool = True
+    orchestration_max_attempts: int = Field(default=2, ge=1, le=4)
+    orchestration_max_parallel: int = Field(default=3, ge=1, le=5)
 
     # Local persistence (SQLite, stdlib only). Relative paths resolve against
     # the backend/ directory. Set AETHER_PERSISTENCE_ENABLED=false to disable.

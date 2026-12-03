@@ -3,3 +3,6 @@ uvicorn[standard]>=0.30,<1.0
 pydantic>=2.7,<3.0
 pydantic-settings>=2.3,<3.0
 requests>=2.31,<3.0
+# LangGraph orchestration. Only the graph library and its own dependencies are
+# added; model calls still go through LiteLLM and the existing requests client.
+langgraph>=1.0,<2.0

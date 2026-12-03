@@ -11,7 +11,7 @@ import itertools
 import logging
 import threading
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from ..agents import AgentProfile, build_default_agents
 from ..config import Settings
@@ -133,6 +133,18 @@ ACTION_GUIDE: dict[str, dict[str, tuple[str, bool]]] = {
     },
 }
 
+# Facility targets the engine will accept for each action type. Kept at module
+# level so the orchestration validation stage can apply the same allow-list
+# before a decision ever reaches the authoritative engine.
+VALID_ACTION_TARGETS: dict[str, tuple[str, ...]] = {
+    "reroute_power": ("power", "habitat", "comms", "lab", "greenhouse"),
+    "ration_water": ("water", "greenhouse", "habitat"),
+    "dispatch_rover": ("food", "rover", "greenhouse", "lab", "habitat", "water"),
+    "repair_module": ("habitat", "oxygen", "water", "power", "comms"),
+    "boost_oxygen": ("oxygen", "habitat"),
+    "conserve_food": ("food", "habitat"),
+}
+
 
 class ColonySimulation:
     def __init__(self, ai: OllamaService, settings: Settings) -> None:
@@ -156,6 +168,10 @@ class ColonySimulation:
         self.active_event: ActiveEvent | None = None
         self.agents: dict[AgentId, AgentProfile] = build_default_agents()
         self.ai_status = AIStatus(model=settings.ollama_model)
+        # Optional single-agent runner installed by the orchestration layer. When
+        # present, every operator message, event response and background brief is
+        # executed through LangGraph instead of calling the model directly.
+        self.agent_runner: Callable[[AgentId, str], AgentDecision] | None = None
         self.tick_count = 0
         self._event_seq = 0
         self._brief_queue: list[tuple[AgentId, str]] = []
@@ -376,14 +392,7 @@ class ColonySimulation:
         action type, a known facility, and a bounded intensity. Unknown targets,
         impossible actions and unmet preconditions are rejected and logged.
         """
-        valid_targets: dict[str, tuple[str, ...]] = {
-            "reroute_power": ("power", "habitat", "comms", "lab", "greenhouse"),
-            "ration_water": ("water", "greenhouse", "habitat"),
-            "dispatch_rover": ("food", "rover", "greenhouse", "lab", "habitat", "water"),
-            "repair_module": ("habitat", "oxygen", "water", "power", "comms"),
-            "boost_oxygen": ("oxygen", "habitat"),
-            "conserve_food": ("food", "habitat"),
-        }
+        valid_targets = VALID_ACTION_TARGETS
         label = action.type.replace("_", " ").title()
         if action.type == "none":
             return "no physical action"
@@ -478,7 +487,12 @@ class ColonySimulation:
         return note
 
     # --------------------------------------------------------------- AI bridge
-    def ask_agent(self, agent_id: AgentId, operator_message: str) -> AgentDecision:
+    def build_agent_request(self, agent_id: AgentId, operator_message: str) -> dict[str, Any]:
+        """Gather one agent's prompt context and mark it BUSY.
+
+        Read-only with respect to colony state, so an orchestration graph may
+        build several requests in parallel before any decision is applied.
+        """
         with self._lock:
             agent = self._agent(agent_id)
             agent.status = "BUSY"
@@ -493,7 +507,7 @@ class ColonySimulation:
                 if e.kind != "decision"
                 and (e.facility in agent.focus_facilities or e.facility == "none" or e.kind == "system")
             ][:5]
-            request = {
+            return {
                 "system_prompt": agent.system_prompt(),
                 "state": telemetry,
                 "active_event": telemetry["active_event"],
@@ -501,13 +515,27 @@ class ColonySimulation:
                 "memory": list(agent.memory[-6:]),
                 "operator_message": operator_message,
             }
+
+    def run_agent_inference(
+        self, agent_id: AgentId, request: dict[str, Any]
+    ) -> AgentDecision:
+        """Call the LLM gateway for a prepared request without applying it.
+
+        The returned decision is only a proposal. It must still pass
+        ``commit_agent_decision`` (or orchestration validation first) before it
+        can affect colony state.
+        """
         try:
             decision = self.ai.generate_decision(**request)
         except OllamaError as exc:
             with self._lock:
                 self._set_ai_error(exc)
                 self.agents[agent_id].status = "ALERT" if self.active_event else "ONLINE"
-                self._append(self._make_event("system", "AI link failure", f"{self.agents[agent_id].name}: {exc}"))
+                self._append(
+                    self._make_event(
+                        "system", "AI link failure", f"{self.agents[agent_id].name}: {exc}"
+                    )
+                )
                 self._save_state()
             raise
         with self._lock:
@@ -517,13 +545,44 @@ class ColonySimulation:
                 model=self.settings.ollama_model,
                 latency_ms=decision.latency_ms,
             )
-            self._apply_decision(agent_id, decision)
         return decision
 
-    def _ask_aria(self, operator_message: str) -> AgentDecision:
-        return self.ask_agent("aria", operator_message)
+    def commit_agent_decision(self, agent_id: AgentId, decision: AgentDecision) -> str:
+        """Validate and apply one generated decision through the engine."""
+        with self._lock:
+            return self._apply_decision(agent_id, decision)
 
-    def _apply_decision(self, agent_id: AgentId, decision: AgentDecision) -> None:
+    def ask_agent(self, agent_id: AgentId, operator_message: str) -> AgentDecision:
+        """Generate and immediately apply one agent decision (legacy path)."""
+        request = self.build_agent_request(agent_id, operator_message)
+        decision = self.run_agent_inference(agent_id, request)
+        self.commit_agent_decision(agent_id, decision)
+        return decision
+
+    def run_agent(self, agent_id: AgentId, operator_message: str) -> AgentDecision:
+        """Run an agent through the orchestration graph when one is installed."""
+        runner = self.agent_runner
+        if runner is not None:
+            return runner(agent_id, operator_message)
+        return self.ask_agent(agent_id, operator_message)
+
+    def note_system_event(self, title: str, detail: str, facility: str = "none") -> None:
+        """Record an orchestration/validation event in the colony log."""
+        with self._lock:
+            self._append(self._make_event("system", title, detail[:300], facility))
+            self._save_state()
+
+    def note_validation_failure(self, agent_id: AgentId, detail: str) -> None:
+        """Return a rejected agent to a safe status and record why it was blocked."""
+        with self._lock:
+            agent = self._agent(agent_id)
+            agent.status = "ALERT" if self.active_event else "ONLINE"
+            self._append(
+                self._make_event("system", "Decision rejected", f"{agent.name}: {detail}"[:300])
+            )
+            self._save_state()
+
+    def _apply_decision(self, agent_id: AgentId, decision: AgentDecision) -> str:
         agent = self._agent(agent_id)
         note = self.apply_action(decision.action, agent=agent)
         agent.last_message = decision.message[:400]
@@ -549,6 +608,10 @@ class ColonySimulation:
             except Exception:
                 logger.exception("Could not append agent decision to SQLite.")
         self._save_state()
+        return note
+
+    def _ask_aria(self, operator_message: str) -> AgentDecision:
+        return self.run_agent("aria", operator_message)
 
     def _apply_effects(self, effects: dict[str, float]) -> None:
         for key, amount in effects.items():
@@ -556,7 +619,7 @@ class ColonySimulation:
                 self.habitat_integrity = _clamp(self.habitat_integrity + amount)
             elif key == "morale":
                 self.morale = _clamp(self.morale + amount)
-            elif key in self.resources.model_fields:
+            elif key in Resources.model_fields:
                 setattr(self.resources, key, _clamp(getattr(self.resources, key) + amount))
 
     # ------------------------------------------------------------ public API
@@ -675,7 +738,7 @@ class ColonySimulation:
                     break
                 agent_id, message = item
                 try:
-                    self.ask_agent(agent_id, message)
+                    self.run_agent(agent_id, message)
                 except OllamaError:
                     continue
                 except Exception as exc:  # pragma: no cover - defensive worker guard
@@ -736,7 +799,7 @@ class ColonySimulation:
             owner = self._event_owner(definition["facility"])
             message = f"Emergency briefing: {definition['brief']}"
             self._save_state()
-        self.ask_agent(owner, message)
+        self.run_agent(owner, message)
         return self.snapshot()
 
     def send_message(self, agent_id: AgentId, text: str) -> AgentDecision:
@@ -746,4 +809,4 @@ class ColonySimulation:
         with self._lock:
             agent = self._agent(agent_id)
             self._append(self._make_event("info", f"Command → {agent.name}", text[:240], agent.facility))
-        return self.ask_agent(agent_id, f"Operator says: {text}")
+        return self.run_agent(agent_id, f"Operator says: {text}")

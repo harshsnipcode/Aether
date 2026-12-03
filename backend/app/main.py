@@ -13,13 +13,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import get_settings
-from .models import AdvanceRequest, ChatRequest, ChatResponse, EventRequest, MessageResponse
+from .models import (
+    AdvanceRequest,
+    ChatRequest,
+    ChatResponse,
+    EventRequest,
+    MessageResponse,
+    OrchestrateRequest,
+)
+from .orchestration import AetherOrchestrator
 from .services import OllamaError, OllamaService
 from .simulation.engine import ColonySimulation
 
 settings = get_settings()
 ollama = OllamaService(settings)
 engine = ColonySimulation(ollama, settings)
+orchestrator = AetherOrchestrator(engine, settings)
+if settings.orchestration_enabled:
+    # Every engine path that asks an agent (operator messages, event briefs and
+    # background briefs) now runs through the LangGraph orchestration.
+    engine.agent_runner = orchestrator.run_single
 
 app = FastAPI(
     title="AETHER Colony Command API",
@@ -126,3 +139,35 @@ async def send_aria_message(request: ChatRequest) -> ChatResponse:
         decision=decision,
         snapshot=await asyncio.to_thread(engine.snapshot),
     )
+
+
+@app.get("/api/orchestration")
+async def orchestration_status() -> dict:
+    """Read-only view of the LangGraph topology and the last run."""
+    return {
+        "enabled": settings.orchestration_enabled,
+        **orchestrator.topology(),
+        "last_run": orchestrator.last_run,
+    }
+
+
+@app.post("/api/simulation/orchestrate")
+async def orchestrate_cycle(request: OrchestrateRequest) -> dict:
+    """Aria-coordinated, parallel multi-agent decision cycle.
+
+    Validation still gates every decision and the deterministic engine remains
+    the only writer of colony state. Existing endpoints are unchanged.
+    """
+    report = await asyncio.to_thread(
+        orchestrator.run_cycle,
+        request.message,
+        focus=request.focus,
+        max_participants=request.max_participants,
+    )
+    snapshot = await asyncio.to_thread(engine.snapshot)
+    return {
+        "ok": all(item["ok"] for item in report["decisions"]) if report["decisions"] else False,
+        "detail": "Aria coordination cycle complete.",
+        "orchestration": report,
+        "snapshot": snapshot.model_dump(mode="json"),
+    }

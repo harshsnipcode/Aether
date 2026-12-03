@@ -1,14 +1,19 @@
-"""Shared Ollama-backed inference service for all AETHER agents.
+"""Shared LiteLLM-backed inference service for all AETHER agents.
 
-This is the *only* module that talks to Ollama. Agents provide their own system
-prompt, memory, and role context; this service handles the shared model request,
-parsing, and error normalization. It never changes colony state.
+This is the *only* module that talks to the AI gateway. Agents provide their own
+system prompt, memory, and role context; this service handles the shared model
+request, parsing, and error normalization. It never changes colony state.
+
+The class and exception names are retained for compatibility with the existing
+simulation engine and helper scripts. The gateway speaks the OpenAI-compatible
+``/v1/chat/completions`` API; LiteLLM translates that to Ollama on the host.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -24,15 +29,15 @@ class OllamaError(Exception):
 
 
 class OllamaUnavailableError(OllamaError):
-    """Ollama is not running, unreachable, or timed out."""
+    """The LLM gateway is unreachable, timed out, or rejected the request."""
 
 
 class OllamaModelNotFoundError(OllamaError):
-    """Ollama is running but the configured model is not installed."""
+    """The configured model alias is not exposed by the LLM gateway."""
 
 
 class OllamaResponseError(OllamaError):
-    """Ollama answered, but the response could not be parsed into a decision."""
+    """The gateway answered, but the response could not be parsed into a decision."""
 
 
 ALLOWED_ACTION_TYPES = (
@@ -89,53 +94,97 @@ class OllamaService:
         self.settings = settings
         self._session = requests.Session()
         self._session.headers.update({"Content-Type": "application/json"})
+        if settings.llm_api_key:
+            self._session.headers.update(
+                {"Authorization": f"Bearer {settings.llm_api_key}"}
+            )
         # Single shared local model: serialize requests to avoid concurrent Qwen runs.
-        self._infer_lock = __import__("threading").Lock()
+        self._infer_lock = threading.Lock()
 
     # ------------------------------------------------------------------ helpers
     def _url(self, path: str) -> str:
-        return f"{self.settings.ollama_url.rstrip('/')}{path}"
+        return f"{self.settings.llm_gateway_url.rstrip('/')}{path}"
 
     @staticmethod
     def _friendly_connection_error(exc: requests.RequestException, url: str) -> str:
         if isinstance(exc, requests.Timeout):
-            return f"Ollama at {url} did not respond in time. Check that `ollama serve` is running."
+            return (
+                f"LLM gateway at {url} did not respond in time. "
+                "Check that the LiteLLM container and Ollama are running."
+            )
         if isinstance(exc, requests.ConnectionError):
-            return f"Ollama is not reachable at {url}. Start Ollama (run `ollama serve`) and retry."
+            return (
+                f"LLM gateway is not reachable at {url}. "
+                "Check that the LiteLLM container is running and healthy."
+            )
         if isinstance(exc, requests.HTTPError):
             code = exc.response.status_code if exc.response is not None else "?"
-            return f"Ollama returned HTTP {code}: {exc}"
-        return f"Ollama request failed: {exc}"
+            if code in (401, 403):
+                return (
+                    f"LiteLLM rejected the gateway API key (HTTP {code}). "
+                    "Check LITELLM_MASTER_KEY and AETHER_LLM_API_KEY."
+                )
+            return f"LLM gateway returned HTTP {code}: {exc}"
+        return f"LLM gateway request failed: {exc}"
+
+    @staticmethod
+    def _response_detail(response: requests.Response) -> str:
+        """Extract a readable provider/gateway error without leaking secrets."""
+        try:
+            payload = response.json()
+        except ValueError:
+            return response.text[:300]
+        if isinstance(payload, dict):
+            error = payload.get("error")
+            if isinstance(error, dict):
+                return str(
+                    error.get("message")
+                    or error.get("detail")
+                    or error.get("code")
+                    or error
+                )[:500]
+            if error:
+                return str(error)[:500]
+            return str(payload.get("detail") or payload.get("message") or "")[:500]
+        return str(payload)[:300]
 
     # ------------------------------------------------------------------- health
     def health(self) -> AIStatus:
-        """Check reachability and whether the configured model is installed."""
-        status = AIStatus(model=self.settings.ollama_model)
+        """Check gateway reachability and whether the model alias is exposed."""
+        status = AIStatus(model=self.settings.llm_model)
         try:
             response = self._session.get(
-                self._url("/api/tags"), timeout=self.settings.ollama_health_timeout
+                self._url("/v1/models"), timeout=self.settings.llm_health_timeout
             )
             response.raise_for_status()
-            models = response.json().get("models", [])
+            payload = response.json()
+            models = payload.get("data", payload.get("models", []))
         except (requests.RequestException, ValueError) as exc:
-            status.error = self._friendly_connection_error(exc, self.settings.ollama_url) if isinstance(exc, requests.RequestException) else "Ollama returned an invalid response."
+            status.error = (
+                self._friendly_connection_error(exc, self.settings.llm_gateway_url)
+                if isinstance(exc, requests.RequestException)
+                else "LiteLLM returned an invalid response."
+            )
             return status
 
         status.available = True
-        names = [str(item.get("name", "")) for item in models]
-        configured = self.settings.ollama_model
+        names = [str(item.get("id") or item.get("name") or "") for item in models]
+        configured = self.settings.llm_model
         status.model_available = configured in names or any(
             name.split(":")[0] == configured.split(":")[0] for name in names
         )
         if not status.model_available:
-            status.error = f"Model '{configured}' is not installed in Ollama. Install it with `ollama pull {configured}`."
+            status.error = (
+                f"Model alias '{configured}' is not exposed by LiteLLM. "
+                "Check infra/litellm/config.yaml and restart the gateway."
+            )
         return status
 
     def ensure_model(self) -> None:
-        """Raise a clear error if Ollama or the configured model is missing."""
+        """Raise a clear error if the gateway or model alias is missing."""
         status = self.health()
         if not status.available:
-            raise OllamaUnavailableError(status.error or "Ollama is unavailable.")
+            raise OllamaUnavailableError(status.error or "LiteLLM is unavailable.")
         if not status.model_available:
             raise OllamaModelNotFoundError(status.error or "Model is unavailable.")
 
@@ -201,17 +250,23 @@ class OllamaService:
             "Respond with the JSON object described in your instructions."
         )
         payload: dict[str, Any] = {
-            "model": self.settings.ollama_model,
+            "model": self.settings.llm_model,
             "stream": False,
             "messages": [
                 {"role": "system", "content": system_prompt or DEFAULT_SYSTEM_PROMPT},
                 {"role": "user", "content": user_content},
             ],
-            "format": DECISION_SCHEMA,
-            "options": {"temperature": 0.25, "num_predict": 400},
+            "temperature": 0.25,
+            "max_tokens": 400,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "aether_decision",
+                    "schema": DECISION_SCHEMA,
+                    "strict": True,
+                },
+            },
         }
-        if self.settings.ollama_think is False:
-            payload["think"] = False
         return payload
 
     @staticmethod
@@ -282,9 +337,9 @@ class OllamaService:
             for attempt in range(2):
                 try:
                     response = self._session.post(
-                        self._url("/api/chat"),
+                        self._url("/v1/chat/completions"),
                         json=payload,
-                        timeout=self.settings.ollama_request_timeout,
+                        timeout=self.settings.llm_request_timeout,
                     )
                     response.raise_for_status()
                     body = response.json()
@@ -293,16 +348,31 @@ class OllamaService:
                 except (requests.RequestException, ValueError) as exc:
                     last_exc = exc
                     if isinstance(exc, requests.HTTPError) and exc.response is not None:
-                        detail = ""
-                        try:
-                            detail = exc.response.json().get("error", "")
-                        except ValueError:
-                            detail = exc.response.text[:300]
-                        if "not found" in detail.lower() or exc.response.status_code == 404:
-                            raise OllamaModelNotFoundError(
-                                f"Model '{self.settings.ollama_model}' is not available in Ollama: {detail}"
+                        detail = self._response_detail(exc.response)
+                        status_code = exc.response.status_code
+                        if status_code in (401, 403):
+                            raise OllamaUnavailableError(
+                                f"LiteLLM rejected the gateway API key (HTTP {status_code}). "
+                                "Check LITELLM_MASTER_KEY and AETHER_LLM_API_KEY."
                             ) from exc
-                        if exc.response.status_code >= 500 and attempt == 0:
+                        if status_code == 404 or (
+                            "not found" in detail.lower() and "model" in detail.lower()
+                        ):
+                            raise OllamaModelNotFoundError(
+                                f"Model alias '{self.settings.llm_model}' is not available "
+                                f"through LiteLLM: {detail}"
+                            ) from exc
+                        if status_code in (400, 422) and attempt == 0 and (
+                            "response_format" in detail.lower()
+                            or "json_schema" in detail.lower()
+                            or "json_object" in detail.lower()
+                        ):
+                            # Some LiteLLM/Ollama combinations support JSON mode but
+                            # not the JSON-schema response_format variant. Keep the
+                            # prompt and parser constrained, and retry in JSON mode.
+                            payload["response_format"] = {"type": "json_object"}
+                            continue
+                        if status_code >= 500 and attempt == 0:
                             time.sleep(1.5)
                             continue
                     if isinstance(exc, (requests.Timeout, requests.ConnectionError)) and attempt == 0:
@@ -312,26 +382,26 @@ class OllamaService:
             if last_exc is not None:
                 exc = last_exc
                 if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code >= 500:
-                    detail = ""
-                    try:
-                        detail = exc.response.json().get("error", "")
-                    except ValueError:
-                        detail = exc.response.text[:200]
+                    detail = self._response_detail(exc.response)
                     raise OllamaUnavailableError(
-                        f"Ollama returned an internal error (HTTP {exc.response.status_code}). Check Ollama is running, the model is loaded, and review %LOCALAPPDATA%\\Ollama\\server.log. {detail}".strip()
+                        f"LiteLLM returned an internal error (HTTP {exc.response.status_code}). "
+                        f"Check the LiteLLM and Ollama logs. {detail}".strip()
                     ) from exc
                 raise OllamaUnavailableError(
-                    self._friendly_connection_error(exc, self.settings.ollama_url)
+                    self._friendly_connection_error(exc, self.settings.llm_gateway_url)
                     if isinstance(exc, requests.RequestException)
-                    else "Ollama returned an invalid response."
+                    else "LiteLLM returned an invalid response."
                 ) from exc
 
-        message = body.get("message", {}) or {}
+        choices = body.get("choices", [])
+        if not isinstance(choices, list) or not choices:
+            raise OllamaResponseError("LiteLLM returned no completion choices.")
+        message = choices[0].get("message", {}) or {}
         content = message.get("content", "")
         if not isinstance(content, str):
             content = str(content)
         if not content.strip():
-            raise OllamaResponseError("Ollama returned an empty response.")
+            raise OllamaResponseError("LiteLLM returned an empty response.")
 
         data = self._parse_content(content)
         latency_ms = int((time.perf_counter() - started) * 1000)

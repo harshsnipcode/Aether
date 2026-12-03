@@ -1,10 +1,12 @@
-"""Real integration check against the locally running Ollama model.
+"""Real integration check against the configured LLM gateway.
 
 Usage (from the backend folder):
     python verify_ollama.py
 
-This performs an actual non-streaming request to /api/chat using the configured
-model. It does not download anything and does not mock the response.
+This performs an actual non-streaming request to the LiteLLM
+``/v1/chat/completions`` endpoint using the configured model alias. It does not
+download anything and does not mock the response. The filename is kept for
+backward compatibility with earlier docs.
 """
 
 from __future__ import annotations
@@ -22,8 +24,8 @@ from app.services import OllamaError, OllamaService
 def main() -> int:
     settings = get_settings()
     service = OllamaService(settings)
-    print(f"Ollama URL : {settings.ollama_url}")
-    print(f"Model      : {settings.ollama_model}")
+    print(f"Gateway URL: {settings.llm_gateway_url}")
+    print(f"Model      : {settings.llm_model}")
 
     status = service.health()
     print(f"Reachable  : {status.available}")
@@ -31,7 +33,7 @@ def main() -> int:
     if status.error:
         print(f"Health note: {status.error}")
     if not status.available or not status.model_available:
-        print("FAIL: Ollama is not ready. Start it and install the configured model.")
+        print("FAIL: The LLM gateway is not ready. Start LiteLLM/Ollama and install the configured model.")
         return 1
 
     try:

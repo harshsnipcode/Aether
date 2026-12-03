@@ -1,0 +1,83 @@
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: aether-litellm
+    command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+      # Keep the gateway fully offline: do not fetch the remote model cost map.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    volumes:
+      - ./infra/litellm/config.yaml:/app/config.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "4000"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5)\"",
+        ]
+      # First start can be slow on cold image filesystems; allow a long warm-up.
+      interval: 20s
+      timeout: 15s
+      retries: 15
+      start_period: 600s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    container_name: aether-backend
+    environment:
+      AETHER_LLM_GATEWAY_URL: http://litellm:4000
+      AETHER_LLM_MODEL: aether-qwen
+      AETHER_LLM_API_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+      AETHER_LLM_REQUEST_TIMEOUT: "180"
+      AETHER_LLM_HEALTH_TIMEOUT: "12"
+      AETHER_LLM_THINK: "false"
+      AETHER_PERSISTENCE_ENABLED: "true"
+      AETHER_DB_PATH: data/aether.db
+      AETHER_ORCHESTRATION_ENABLED: "true"
+      AETHER_ORCHESTRATION_MAX_ATTEMPTS: "2"
+      AETHER_ORCHESTRATION_MAX_PARALLEL: "3"
+      AETHER_CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173","http://localhost:3000","http://127.0.0.1:3000"]'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8000:8000"
+    volumes:
+      - aether-data:/app/data
+    depends_on:
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=10)",
+        ]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ""
+    container_name: aether-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  aether-data:
