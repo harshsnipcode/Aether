@@ -1,0 +1,15 @@
+apiVersion: v2
+name: aether
+description: AETHER Mars Colony Command - local Minikube deployment
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - aether
+  - mars
+  - simulation
+  - langgraph
+  - litellm
+home: https://github.com/
+maintainers:
+  - name: AETHER

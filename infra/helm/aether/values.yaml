@@ -1,0 +1,154 @@
+# Default values for the AETHER Helm chart.
+#
+# Images are loaded into the Minikube node with `minikube image load` and are
+# referenced by their local tags. No private registry is required.
+
+nameOverride: ""
+fullnameOverride: ""
+
+namespace:
+  # Leave false and install with `--namespace aether --create-namespace` so a
+  # `helm uninstall` never removes the namespace (and the SQLite PVC).
+  create: false
+  name: aether
+
+images:
+  backend:
+    repository: aether-backend
+    tag: latest
+    pullPolicy: IfNotPresent
+  frontend:
+    repository: aether-frontend
+    tag: latest
+    pullPolicy: IfNotPresent
+  litellm:
+    repository: ghcr.io/berriai/litellm
+    tag: main-stable
+    pullPolicy: IfNotPresent
+
+replicaCount:
+  # SQLite requires a single backend writer. Keep all of these at 1.
+  frontend: 1
+  backend: 1
+  litellm: 1
+
+# Host-based Ollama (runs on Windows, not inside Kubernetes).
+# Minikube injects `host.minikube.internal` into pod DNS, resolving it to the
+# Docker Desktop host gateway where Ollama listens. This is the supported,
+# documented Minikube host-access mechanism and avoids hardcoding an IP.
+ollama:
+  host: host.minikube.internal
+  port: 11434
+  model: qwen2.5:3b
+  # Optional extra hostAliases for clusters that cannot resolve
+  # host.minikube.internal. Empty by default.
+  hostAliases: []
+  #  - ip: 192.168.65.254
+  #    hostnames:
+  #      - host.minikube.internal
+
+backend:
+  modelAlias: aether-qwen
+  requestTimeout: 180
+  healthTimeout: 12
+  think: false
+  persistenceEnabled: true
+  dbPath: data/aether.db
+  orchestrationEnabled: true
+  orchestrationMaxAttempts: 2
+  orchestrationMaxParallel: 3
+  corsOrigins: '["http://localhost:5173","http://127.0.0.1:5173","http://localhost:30080","http://127.0.0.1:30080"]'
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  probes:
+    # Startup allows up to 15 minutes for LiteLLM/Ollama to expose the model.
+    startup:
+      periodSeconds: 10
+      timeoutSeconds: 15
+      failureThreshold: 90
+    liveness:
+      periodSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 5
+    readiness:
+      periodSeconds: 15
+      timeoutSeconds: 5
+      failureThreshold: 3
+  terminationGracePeriodSeconds: 30
+
+litellm:
+  port: 4000
+  requestTimeout: 180
+  numRetries: 0
+  # The first cold start on a large image can take several minutes. The startup
+  # probe below allows up to 15 minutes (10s x 90) before a restart.
+  startupFailureThreshold: 90
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  terminationGracePeriodSeconds: 60
+
+frontend:
+  service:
+    # NodePort keeps local access independent of an ingress controller. Enable
+    # the optional Ingress below if minikube ingress is running.
+    type: NodePort
+    port: 80
+    nodePort: 30080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  terminationGracePeriodSeconds: 10
+
+service:
+  backend:
+    type: ClusterIP
+    port: 8000
+  litellm:
+    # Internal only. Never change this to NodePort or LoadBalancer.
+    type: ClusterIP
+    port: 4000
+
+persistence:
+  enabled: true
+  storageClass: standard
+  accessMode: ReadWriteOnce
+  size: 1Gi
+  # Set to reuse an existing claim instead of creating one.
+  existingClaim: ""
+
+secrets:
+  # Recommended: create the secret once from the existing root .env and keep it
+  # outside Helm (see README). The chart then only references it.
+  create: false
+  existingSecret: aether-secrets
+  # Used only when create=true. Pass with --set-string, never commit a real key.
+  litellmMasterKey: ""
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  host: aether.local
+  tls: []
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aether.fullname" . }}-config
+  labels:
+    {{- include "aether.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+data:
+  AETHER_LLM_GATEWAY_URL: "http://litellm:4000"
+  AETHER_LLM_MODEL: {{ .Values.backend.modelAlias | quote }}
+  AETHER_LLM_REQUEST_TIMEOUT: {{ .Values.backend.requestTimeout | quote }}
+  AETHER_LLM_HEALTH_TIMEOUT: {{ .Values.backend.healthTimeout | quote }}
+  AETHER_LLM_THINK: {{ .Values.backend.think | quote }}
+  AETHER_PERSISTENCE_ENABLED: {{ .Values.backend.persistenceEnabled | quote }}
+  AETHER_DB_PATH: {{ .Values.backend.dbPath | quote }}
+  AETHER_ORCHESTRATION_ENABLED: {{ .Values.backend.orchestrationEnabled | quote }}
+  AETHER_ORCHESTRATION_MAX_ATTEMPTS: {{ .Values.backend.orchestrationMaxAttempts | quote }}
+  AETHER_ORCHESTRATION_MAX_PARALLEL: {{ .Values.backend.orchestrationMaxParallel | quote }}
+  AETHER_CORS_ORIGINS: {{ .Values.backend.corsOrigins | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aether.fullname" . }}-litellm
+  labels:
+    {{- include "aether.labels" . | nindent 4 }}
+    app.kubernetes.io/component: litellm
+data:
+  config.yaml: |
+    model_list:
+      - model_name: {{ .Values.backend.modelAlias }}
+        litellm_params:
+          model: ollama_chat/{{ .Values.ollama.model }}
+          api_base: http://{{ .Values.ollama.host }}:{{ .Values.ollama.port }}
+
+    litellm_settings:
+      drop_params: true
+      num_retries: {{ .Values.litellm.numRetries }}
+      request_timeout: {{ .Values.litellm.requestTimeout }}
+      json_logs: true
+
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY

@@ -1,0 +1,18 @@
+AETHER has been deployed.
+
+1. Check workloads:
+   kubectl get pods -n {{ .Release.Namespace }} -o wide
+   kubectl get svc -n {{ .Release.Namespace }}
+
+2. Open the frontend (NodePort):
+   minikube service {{ include "aether.fullname" . }} -n {{ .Release.Namespace }} --url
+   # or
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "aether.fullname" . }} 8080:80
+
+3. Health checks:
+   curl http://127.0.0.1:8080/api/health
+   kubectl exec -n {{ .Release.Namespace }} deploy/{{ include "aether.fullname" . }}-litellm -- \
+     python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness').read().decode())"
+
+LiteLLM is ClusterIP only and is never exposed outside the cluster.
+The SQLite volume is {{ include "aether.pvcName" . }} and is retained on uninstall.
